@@ -18,7 +18,7 @@
                 <el-col :xs="24" :sm="24" :md="12" :lg="12" :xl="12">
                     <div class="user-status-right">
                         <div class="ws-demo-entry">
-                            <el-button size="small" type="primary" plain @click="openWsDemo">WS演示</el-button>
+                            <el-button size="small" type="primary" plain @click="openWsDemo">WebSocket演示</el-button>
                         </div>
                         <div class="task-stats">
                             <div class="stat-btn">
