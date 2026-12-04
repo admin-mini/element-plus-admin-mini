@@ -353,6 +353,12 @@ input:-internal-autofill-selected {
             justify-content: center;
           }
         }
+
+        // 折叠后只保留图标，居中显示（子菜单标题不是 tooltip trigger，需单独处理）
+        .el-sub-menu__title {
+          padding: 0;
+          justify-content: center;
+        }
       }
 
       .el-icon {

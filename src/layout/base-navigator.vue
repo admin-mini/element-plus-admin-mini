@@ -34,7 +34,10 @@ const activeMenu = computed(() => {
   return fullPath;
 })
 function selectMenu() {
-  systemStore.setMenuCollapse(false)
+  // 仅小屏抽屉模式下点击菜单后收起；桌面端保持用户的折叠状态，避免点击后自动展开
+  if (systemStore.isSmallScreen) {
+    systemStore.setMenuCollapse(false)
+  }
 }
 
 </script>

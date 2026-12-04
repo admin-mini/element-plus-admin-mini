@@ -3,11 +3,13 @@
     <component :is="iconComponent" />
   </el-icon>
 
-  <span v-else class="el-icon">
+  <!-- 根节点用 i 而不是 span：菜单折叠时 Element Plus 会隐藏
+       .el-menu--collapse > .el-menu-item > span，用 span 作根节点会把图标一起隐藏 -->
+  <i v-else class="el-icon">
     <svg aria-hidden="true" :style="{ color }">
       <use :href="symbolId" />
     </svg>
-  </span>
+  </i>
 </template>
 
 <script setup>

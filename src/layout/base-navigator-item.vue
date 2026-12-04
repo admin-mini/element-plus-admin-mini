@@ -31,22 +31,23 @@ function openRoute(_route) {
 }
 </script>
 <template>
+  <!-- 文字放 #title 插槽、图标放默认插槽：
+       折叠时 Element Plus 自动隐藏 title 并把它作为悬浮提示，图标保留 -->
   <el-menu-item :index="resolvePath(currentRoute)" v-if="!currentRoute.children" @click="openRoute(currentRoute)">
     <svg-icon :name="currentRoute.meta.icon" v-if="currentRoute.meta?.icon && currentRoute.meta.icon != '#'"></svg-icon>
-    {{ currentRoute.meta?.title }}
+    <template #title>
+      <span>{{ currentRoute.meta?.title }}</span>
+    </template>
   </el-menu-item>
   <el-sub-menu v-else popper-class="admin-sub-menu" :index="resolvePath(currentRoute)" :show-timeout="0"
     :hide-timeout="0" :popper-offset="0">
+    <!-- 折叠时 .el-menu--collapse 会隐藏 .el-sub-menu__title>span，故文字必须包 span -->
     <template #title>
       <svg-icon :name="currentRoute.meta.icon"
         v-if="currentRoute.meta?.icon && currentRoute.meta.icon != '#'"></svg-icon>
-      {{ currentRoute.meta?.title }}
+      <span>{{ currentRoute.meta?.title }}</span>
     </template>
     <base-navigator-item :route="routeChild" v-for="routeChild in currentRoute.children"
       :key="routeChild.meta?.key"></base-navigator-item>
   </el-sub-menu>
 </template>
-
-
-
-<style></style>
