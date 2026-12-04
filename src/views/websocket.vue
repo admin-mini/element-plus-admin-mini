@@ -73,7 +73,7 @@
 <script setup name="WebSocketDemo">
 import { computed, ref } from 'vue'
 import SETTING from '@/utils/setting'
-import { useWebSocket, useWebSocketMessage } from '@/utils/use-websocket'
+import { useWebSocket, useWebSocketMessage } from '@/utils/ws/use-websocket'
 
 const emit = defineEmits(['end', 'success'])
 

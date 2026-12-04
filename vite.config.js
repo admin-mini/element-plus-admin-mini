@@ -63,7 +63,7 @@ export default defineConfig({
   optimizeDeps: {
     include: ['sm-crypto-v2', 'echarts', 'vue-cropper', 'sortablejs']
   },
-  base: '/element-plus-admin-mini',
+  base: '/',
   server: {
     host: '0.0.0.0',
     port: 9988

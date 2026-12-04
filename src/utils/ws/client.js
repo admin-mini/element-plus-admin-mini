@@ -2,7 +2,7 @@ import { ElMessage } from 'element-plus'
 import SETTING from '@/utils/setting'
 
 /**
- * 全局 WebSocket 客户端（单例）
+ * WebSocket 客户端（可实例化，默认由 index.js 创建单例）
  *
  * 协议（见 docs/websocket-frontend.md）：
  * - 连接：ws://host/ws?token=xxx&client=web
@@ -14,6 +14,12 @@ import SETTING from '@/utils/setting'
  * 2. 按 type 订阅消息（全局有效，与页面生命周期无关）
  * 3. 统一发送封装 send(type, action, content) => reqId
  * 4. 请求/响应配对 request(type, action, content) => Promise
+ *
+ * 多连接：构造时可传入配置覆盖全局 SETTING，未传的项仍回落到 SETTING，
+ * 因此现有只 new 一个单例的用法行为完全不变。
+ *
+ * @example
+ * const client = new WebSocketClient({ url: 'wss://host/notify', client: 'notify' })
  */
 
 export const WS_STATUS = {
@@ -24,8 +30,27 @@ export const WS_STATUS = {
   CLOSED: 'closed'
 }
 
-class WebSocketClient {
-  constructor() {
+/** 实例配置项 → 全局 SETTING 字段的映射，作为未传参时的回落 */
+const OPTION_TO_SETTING = {
+  enable: 'websocketEnable',
+  url: 'websocketUrl',
+  devPort: 'websocketDevPort',
+  client: 'websocketClient',
+  reconnect: 'websocketReconnect',
+  reconnectDelay: 'websocketReconnectDelay',
+  reconnectMaxDelay: 'websocketReconnectMaxDelay',
+  maxRetry: 'websocketMaxRetry',
+  requestTimeout: 'websocketRequestTimeout'
+}
+
+export class WebSocketClient {
+  /**
+   * @param {object} [options] 实例级配置，键见 OPTION_TO_SETTING
+   * @param {string} [options.name] 实例名，仅用于日志区分
+   */
+  constructor(options = {}) {
+    this.options = { ...options }
+    this.name = options.name || 'default'
     this.socket = null
     this.token = ''
     this.status = WS_STATUS.IDLE
@@ -40,6 +65,18 @@ class WebSocketClient {
     this.seq = 0
   }
 
+  /** 取配置：实例参数优先，未传则回落到全局 SETTING */
+  getOption(name) {
+    const own = this.options[name]
+    if (own !== undefined && own !== null) return own
+    return SETTING[OPTION_TO_SETTING[name]]
+  }
+
+  /** 该连接是否启用（对应 SETTING.websocketEnable） */
+  get enabled() {
+    return !!this.getOption('enable')
+  }
+
   get isConnected() {
     return this.status === WS_STATUS.OPEN && this.socket?.readyState === WebSocket.OPEN
   }
@@ -52,23 +89,23 @@ class WebSocketClient {
 
   /** 拼接连接地址：未显式配置时按环境自动推导 */
   buildUrl() {
-    let url = SETTING.websocketUrl
+    let url = this.getOption('url')
     if (!url) {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
       url = import.meta.env.DEV
-        ? `${protocol}//${location.hostname}:${SETTING.websocketDevPort}/ws`
+        ? `${protocol}//${location.hostname}:${this.getOption('devPort')}/ws`
         : `${protocol}//${location.host}/ws`
     }
     const query = [
       `token=${encodeURIComponent(this.token || '')}`,
-      `client=${encodeURIComponent(SETTING.websocketClient || 'web')}`
+      `client=${encodeURIComponent(this.getOption('client') || 'web')}`
     ].join('&')
     return `${url}${url.includes('?') ? '&' : '?'}${query}`
   }
 
   /** 建立连接（幂等：已连接/连接中直接返回） */
   connect(token) {
-    if (!SETTING.websocketEnable) return
+    if (!this.enabled) return
     if (token !== undefined) this.token = token
     if (
       this.socket &&
@@ -100,7 +137,7 @@ class WebSocketClient {
   }
 
   open() {
-    if (!SETTING.websocketEnable) return
+    if (!this.enabled) return
     if (
       this.socket &&
       (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)
@@ -113,7 +150,7 @@ class WebSocketClient {
     try {
       socket = new WebSocket(this.buildUrl())
     } catch (err) {
-      console.error('[websocket] 创建连接失败：', err)
+      console.error(`[websocket:${this.name}] 创建连接失败：`, err)
       this.scheduleReconnect()
       return
     }
@@ -126,7 +163,7 @@ class WebSocketClient {
     socket.onmessage = (event) => this.handleMessage(event)
     socket.onerror = () => {
       // 浏览器通常随后触发 onclose，重连统一在 onclose 中处理
-      console.warn('[websocket] 连接异常')
+      console.warn(`[websocket:${this.name}] 连接异常`)
     }
     socket.onclose = (event) => this.handleClose(event)
   }
@@ -163,14 +200,14 @@ class WebSocketClient {
       ElMessage.warning('登录状态已失效，WebSocket 连接已断开，请重新登录')
       return
     }
-    if (!SETTING.websocketReconnect) {
+    if (!this.getOption('reconnect')) {
       this.setStatus(WS_STATUS.CLOSED)
       return
     }
-    const maxRetry = SETTING.websocketMaxRetry || 0
+    const maxRetry = this.getOption('maxRetry') || 0
     if (maxRetry > 0 && this.retryCount >= maxRetry) {
       this.setStatus(WS_STATUS.CLOSED)
-      console.warn(`[websocket] 已达到最大重连次数（${maxRetry}），停止重连`)
+      console.warn(`[websocket:${this.name}] 已达到最大重连次数（${maxRetry}），停止重连`)
       return
     }
     this.scheduleReconnect()
@@ -179,12 +216,12 @@ class WebSocketClient {
   /** 指数退避 + 20% 抖动 */
   scheduleReconnect() {
     this.setStatus(WS_STATUS.RECONNECTING)
-    const base = SETTING.websocketReconnectDelay || 3000
-    const max = SETTING.websocketReconnectMaxDelay || 30000
+    const base = this.getOption('reconnectDelay') || 3000
+    const max = this.getOption('reconnectMaxDelay') || 30000
     const delay = Math.min(base * Math.pow(2, this.retryCount), max)
     const jitter = delay * (0.8 + Math.random() * 0.4)
     this.retryCount++
-    console.warn(`[websocket] ${Math.round(jitter)}ms 后尝试第 ${this.retryCount} 次重连`)
+    console.warn(`[websocket:${this.name}] ${Math.round(jitter)}ms 后尝试第 ${this.retryCount} 次重连`)
     this.retryTimer = setTimeout(() => this.open(), Math.round(jitter))
   }
 
@@ -193,7 +230,7 @@ class WebSocketClient {
     try {
       msg = JSON.parse(event.data)
     } catch (err) {
-      console.warn('[websocket] 报文解析失败：', event.data)
+      console.warn(`[websocket:${this.name}] 报文解析失败：`, event.data)
       return
     }
 
@@ -208,7 +245,7 @@ class WebSocketClient {
         task.reject(new Error(msg.msg || `WebSocket 错误码 ${msg.code}`))
       }
     } else if (msg.code !== 0) {
-      console.warn('[websocket] 服务端返回异常：', msg)
+      console.warn(`[websocket:${this.name}] 服务端返回异常：`, msg)
     }
 
     this.dispatch(msg)
@@ -225,7 +262,7 @@ class WebSocketClient {
       try {
         fn(msg)
       } catch (err) {
-        console.error('[websocket] 消息处理异常：', err)
+        console.error(`[websocket:${this.name}] 消息处理异常：`, err)
       }
     })
   }
@@ -268,7 +305,7 @@ class WebSocketClient {
       try {
         fn(status)
       } catch (err) {
-        console.error('[websocket] 状态回调异常：', err)
+        console.error(`[websocket:${this.name}] 状态回调异常：`, err)
       }
     })
   }
@@ -286,7 +323,7 @@ class WebSocketClient {
 
   sendWithReqId(type, action, content, reqId) {
     if (!this.isConnected) {
-      console.warn(`[websocket] 未连接，消息已丢弃：${type}`)
+      console.warn(`[websocket:${this.name}] 未连接，消息已丢弃：${type}`)
       return null
     }
     const payload = { type, reqId, content }
@@ -294,7 +331,7 @@ class WebSocketClient {
     try {
       this.socket.send(JSON.stringify(payload))
     } catch (err) {
-      console.error('[websocket] 发送失败：', err)
+      console.error(`[websocket:${this.name}] 发送失败：`, err)
       return null
     }
     return reqId
@@ -305,18 +342,19 @@ class WebSocketClient {
    * @param {string} type
    * @param {string} [action]
    * @param {*} [content]
-   * @param {number} [timeout]
+   * @param {number} [timeout] 省略时取实例配置，再回落到 SETTING.websocketRequestTimeout
    * @returns {Promise<object>} 服务端下行报文
    */
-  request(type, action, content, timeout = SETTING.websocketRequestTimeout || 10000) {
+  request(type, action, content, timeout) {
     const reqId = this.nextReqId()
     const sent = this.sendWithReqId(type, action, content, reqId)
     if (!sent) return Promise.reject(new Error('WebSocket 未连接'))
+    const wait = timeout || this.getOption('requestTimeout') || 10000
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(reqId)
         reject(new Error(`WebSocket 请求超时：${type}`))
-      }, timeout)
+      }, wait)
       this.pending.set(reqId, { resolve, reject, timer })
     })
   }
@@ -329,7 +367,3 @@ class WebSocketClient {
     this.pending.clear()
   }
 }
-
-export const wsClient = new WebSocketClient()
-
-export default wsClient
