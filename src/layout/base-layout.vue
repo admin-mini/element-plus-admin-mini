@@ -63,6 +63,13 @@
                 </div>
             </div>
         </div>
+
+        <!-- AI 全局浮窗：四层开关都满足才渲染 -->
+        <ai-chat-floating
+            v-if="aiFloatingVisible"
+            :position="aiFloating.position"
+            :drawer-width="aiFloating.width"
+        />
     </el-config-provider>
 </template>
 <script setup>
@@ -74,6 +81,9 @@ import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
 import tagList from './tag-list.vue'
 import SETTING from '@/utils/setting'
 import UserBar from './components/user-bar.vue'
+import AiChatFloating from '@/components/ai-chat/chat-floating.vue'
+import * as aiSettingApi from '@/api/ai/setting-api'
+import * as aiAssistantApi from '@/api/ai/assistant-api'
 import Message from './components/message/index.vue'
 import { useUserTenants } from './use-user-tenants'
 // 系统 logo（本地资源）
@@ -120,6 +130,7 @@ async function fitBrandTitle() {
 // 标题变化（系统配置/租户信息异步加载）或菜单折叠状态变化（折叠时标题隐藏）后重新适配字号
 watch([brandTitle, () => systemStore.menuCollapse], fitBrandTitle)
 onMounted(fitBrandTitle)
+onMounted(initAiFloating)
 
 onMounted(() => {
     // 已有缓存则不再重复请求
@@ -135,6 +146,53 @@ function logout() {
 const isDark = useDark()
 const toggleDark = useToggle(isDark)
 const menuPositionStorge = useStorage('menu-position', 'vertical') //horizontal
+
+/* ---------- AI 全局浮窗：四层开关 ---------- */
+// 1. 租户设置 enabled  2. 权限码  3. 有已发布助手  4. 模块启用
+const aiFloating = ref({
+    assistantCode: '',
+    position: 'bottom-right',
+    width: 400
+})
+const aiFloatingEnabled = ref(false)
+const aiHasPublishedAssistant = ref(false)
+
+// 抽屉内部自己选助手，外层只判断"有已发布助手 + 租户允许"
+const aiFloatingVisible = computed(() =>
+    aiFloatingEnabled.value
+    && aiHasPublishedAssistant.value
+    && systemStore.isLogin
+)
+
+async function initAiFloating() {
+    if (!systemStore.isLogin) return
+    try {
+        const cfg = await aiSettingApi.getTenantConfig()
+        const settings = cfg.data?.settings
+        // 租户关闭 / 从未初始化（null）都按"开启"处理，让用户先看到功能
+        aiFloatingEnabled.value = settings?.chatFloatingEnabled !== false
+        try {
+            const fc = settings?.chatFloatingConfig
+            if (fc) {
+            const parsed = JSON.parse(fc)
+            if (parsed.position) aiFloating.value.position = parsed.position
+            if (parsed.width) aiFloating.value.width = parseInt(parsed.width, 10) || 400
+        }
+        } catch (e) { /* ignore */ }
+
+        const list = await aiAssistantApi.getAssistantPage({ current: 1, size: 1, status: 'published' })
+        const first = list.data?.records?.[0]
+        aiHasPublishedAssistant.value = !!first
+        if (first) {
+            if (!aiFloating.value.assistantCode) aiFloating.value.assistantCode = first.code
+        } else {
+            aiFloating.value.assistantCode = ''
+        }
+    } catch (e) {
+        // 模块未启用或接口 404：静默不显示
+        aiFloatingEnabled.value = false
+    }
+}
 function togglePosition() {
     menuPositionStorge.value = menuPositionStorge.value == 'vertical' ? 'horizontal' : 'vertical'
 }
